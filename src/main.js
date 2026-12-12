@@ -44,7 +44,7 @@ let update = null; // { version } si hay una versión publicada más nueva
 
 function loadStores() {
   const dir = app.getPath('userData');
-  settings = new JsonFile(path.join(dir, 'settings.json'), {
+  settings = new JsonFile(dir, 'settings.json', {
     url: '',
     apiKeyEnc: null,
     apiKeyPlain: null,
@@ -60,7 +60,7 @@ function loadStores() {
   });
   keys = createKeyStore(safeStorage, settings.data);
   if (keys.migrate()) settings.save(); // clave antigua en claro → cifrada
-  data = new JsonFile(path.join(dir, 'data.json'), {
+  data = new JsonFile(dir, 'data.json', {
     segments: [],
     current: null,
     lastIssue: null,

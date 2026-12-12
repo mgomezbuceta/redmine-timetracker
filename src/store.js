@@ -2,8 +2,16 @@
 const fs = require('fs');
 const path = require('path');
 
+// Solo se aceptan nombres de fichero simples (sin directorios ni "..") y se resuelven dentro de
+// `dir`, que lo fija la aplicación (userData), nunca el usuario.
 class JsonFile {
-  constructor(file, defaults) {
+  constructor(dir, name, defaults) {
+    if (typeof name !== 'string' || !/^[\w][\w.-]*$/.test(name) || name.includes('..')) {
+      throw new Error(`Nombre de fichero no permitido: ${name}`);
+    }
+    const base = path.resolve(dir);
+    const file = path.join(base, name);
+    if (path.dirname(file) !== base) throw new Error(`Ruta fuera del directorio de datos: ${name}`);
     this.file = file;
     this.data = structuredClone(defaults);
     try {
