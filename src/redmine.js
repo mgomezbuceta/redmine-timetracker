@@ -4,11 +4,45 @@ const https = require('https');
 const http = require('http');
 const tls = require('tls');
 const fs = require('fs');
+const path = require('path');
 const { X509Certificate } = require('crypto');
 
 // Ubuntu guarda aquí las CAs del sistema, incluidas las añadidas con update-ca-certificates.
 const SYSTEM_BUNDLE = '/etc/ssl/certs/ca-certificates.crt';
 const PEM_RE = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g;
+
+// Tamaño máximo de un fichero de certificados: una cadena PEM normal ocupa unos pocos KB.
+const MAX_CA_FILE = 1024 * 1024;
+
+// Lee el fichero de la CA elegida por el usuario con comprobaciones previas: ruta absoluta y
+// normalizada, sin bytes nulos, que sea un fichero normal (no un directorio ni un dispositivo)
+// y de tamaño razonable. Se valida sobre el descriptor ya abierto para evitar carreras.
+function readCaFile(caPath) {
+  if (typeof caPath !== 'string' || caPath.includes('\0')) throw new Error('La ruta del certificado no es válida.');
+  if (!path.isAbsolute(caPath)) throw new Error(`La ruta del certificado debe ser absoluta (elígelo de nuevo con el botón de Ajustes): ${caPath}`);
+  const resolved = path.resolve(caPath);
+  let fd;
+  try {
+    const real = fs.realpathSync(resolved);
+    // Se comprueba antes de abrir: abrir un FIFO sin escritor bloquearía el proceso principal.
+    if (!fs.statSync(real).isFile()) throw new Error(`${resolved} no es un fichero.`);
+    fd = fs.openSync(real, 'r');
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) throw new Error(`${resolved} no es un fichero.`);
+    if (st.size > MAX_CA_FILE) throw new Error(`${resolved} es demasiado grande para ser un certificado.`);
+    // Lectura acotada: si el fichero crece tras la comprobación, no se carga entero.
+    const buf = Buffer.alloc(MAX_CA_FILE + 1);
+    let n = 0, got;
+    while (n < buf.length && (got = fs.readSync(fd, buf, n, buf.length - n, null)) > 0) n += got;
+    if (n > MAX_CA_FILE) throw new Error(`${resolved} es demasiado grande para ser un certificado.`);
+    return buf.subarray(0, n);
+  } catch (e) {
+    if (e.code) throw new Error(`No se puede leer el certificado ${resolved}: ${e.code === 'ENOENT' ? 'no existe' : e.code === 'EACCES' ? 'sin permiso de lectura' : e.message}`);
+    throw e;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
 
 // Node solo confía en su lista interna de CAs: le añadimos las del sistema (almacén de Windows,
 // llavero de macOS o bundle de Linux, donde suele estar ya la CA de la empresa) y la de Ajustes.
@@ -17,10 +51,7 @@ function buildCaList(caPath) {
   try { list.push(...tls.getCACertificates('system')); } catch { /* Node antiguo: sin acceso al almacén */ }
   try { list.push(...(fs.readFileSync(SYSTEM_BUNDLE, 'utf8').match(PEM_RE) || [])); } catch { /* sin bundle del sistema */ }
   if (caPath) {
-    let buf;
-    try { buf = fs.readFileSync(caPath); } catch (e) {
-      throw new Error(`No se puede leer el certificado ${caPath}: ${e.code === 'ENOENT' ? 'no existe' : e.code === 'EACCES' ? 'sin permiso de lectura' : e.message}`);
-    }
+    const buf = readCaFile(caPath);
     let certs = buf.toString('latin1').match(PEM_RE);
     if (!certs) {
       // Sin cabecera PEM: se prueba como DER (binario), habitual en .crt exportados en Windows.
