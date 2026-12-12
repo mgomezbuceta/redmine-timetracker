@@ -23,11 +23,19 @@ function readCaFile(caPath) {
   const resolved = path.resolve(caPath);
   let fd;
   try {
-    fd = fs.openSync(fs.realpathSync(resolved), 'r');
+    const real = fs.realpathSync(resolved);
+    // Se comprueba antes de abrir: abrir un FIFO sin escritor bloquearía el proceso principal.
+    if (!fs.statSync(real).isFile()) throw new Error(`${resolved} no es un fichero.`);
+    fd = fs.openSync(real, 'r');
     const st = fs.fstatSync(fd);
     if (!st.isFile()) throw new Error(`${resolved} no es un fichero.`);
     if (st.size > MAX_CA_FILE) throw new Error(`${resolved} es demasiado grande para ser un certificado.`);
-    return fs.readFileSync(fd);
+    // Lectura acotada: si el fichero crece tras la comprobación, no se carga entero.
+    const buf = Buffer.alloc(MAX_CA_FILE + 1);
+    let n = 0, got;
+    while (n < buf.length && (got = fs.readSync(fd, buf, n, buf.length - n, null)) > 0) n += got;
+    if (n > MAX_CA_FILE) throw new Error(`${resolved} es demasiado grande para ser un certificado.`);
+    return buf.subarray(0, n);
   } catch (e) {
     if (e.code) throw new Error(`No se puede leer el certificado ${resolved}: ${e.code === 'ENOENT' ? 'no existe' : e.code === 'EACCES' ? 'sin permiso de lectura' : e.message}`);
     throw e;
